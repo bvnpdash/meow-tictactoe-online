@@ -1,0 +1,15 @@
+{
+  "name": "Meow Tic-Tac-Toe Online",
+  "short_name": "MeowTTT",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#f5efe8",
+  "theme_color": "#f5efe8",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

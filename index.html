@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Meow Tic-Tac-Toe — Online Multiplayer</title>
+<link rel="manifest" href="/manifest.json">
+<style>
+  :root{--bg:#f5efe8;--brown:#6b4b3b;--accent:#b97a57;--muted:#7a5a57}
+  *{box-sizing:border-box;font-family:Inter,system-ui,Arial}
+  body{margin:0;background:url('background.png') center/cover fixed, var(--bg);min-height:100vh;color:var(--brown)}
+  .wrap{max-width:980px;margin:24px auto;padding:18px;background:rgba(255,255,255,0.85);border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,0.08)}
+  header{display:flex;gap:12px;align-items:center}
+  .logo{width:64px;height:64px}
+  h1{margin:0;font-size:20px}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  input[type=text]{padding:8px;border-radius:10px;border:1px solid rgba(107,75,59,0.12)}
+  button{background:var(--accent);border:none;color:white;padding:8px 12px;border-radius:10px;font-weight:700;cursor:pointer}
+  .board{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:360px;margin:18px auto}
+  .cell{height:96px;border-radius:12px;background:rgba(255,255,255,0.9);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;color:var(--brown);cursor:pointer;box-shadow:0 6px 16px rgba(107,75,59,0.06)}
+  .cell.win{background:#ffeedf}
+  .side{padding:12px}
+  .playerCard{display:flex;align-items:center;gap:8px;padding:8px;border-radius:10px;background:rgba(255,255,255,0.9);border:1px solid rgba(107,75,59,0.06)}
+  .playerIcon{width:44px;height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:20px;background:#fff8f0;border:2px solid rgba(107,75,59,0.08)}
+  .status{font-weight:800;margin-top:10px;color:var(--brown)}
+  .small{color:var(--muted);font-size:13px}
+  .popup{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.36);z-index:9999}
+  .popup .card{background:#fff;padding:18px;border-radius:12px;max-width:420px;text-align:center}
+  .iconGrid{display:flex;gap:8px;flex-wrap:wrap}
+  .iconBtn{padding:8px;border-radius:8px;border:1px solid rgba(107,75,59,0.06);cursor:pointer;background:#fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img src="/icon.svg" class="logo" alt="icon">
+    <div>
+      <h1>Meow Tic‑Tac‑Toe — Online</h1>
+      <div class="small">Enter your name & choose an icon — then create or join a room to play</div>
+    </div>
+  </header>
+
+  <div style="display:flex;gap:16px;align-items:flex-start;margin-top:12px">
+    <div style="flex:1">
+      <div style="margin-top:8px" class="controls">
+        <input id="nameInput" placeholder="Your name (e.g., Aisha)" type="text">
+        <div id="iconPicker" class="iconGrid"></div>
+        <button id="createBtn">Create Room</button>
+        <input id="roomInput" placeholder="Room code" type="text">
+        <button id="joinBtn">Join Room</button>
+        <button id="toggleOnline">Go Online</button>
+      </div>
+
+      <div class="board" id="board"></div>
+      <div class="status" id="status">Offline Mode — local play</div>
+    </div>
+
+    <aside class="side" style="width:300px">
+      <div class="playerCard" id="localPlayerPreview">
+        <div class="playerIcon" id="localIcon">😺</div>
+        <div>
+          <div id="localName" style="font-weight:800">You</div>
+          <div class="small">Status: <span id="playerState">Local</span></div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <div style="font-weight:800">Players in Room</div>
+        <div id="playersList" style="margin-top:8px"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- fun result popup template -->
+<div id="resultPopup" style="display:none"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+(() => {
+  const socket = io();
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const createBtn = document.getElementById('createBtn');
+  const joinBtn = document.getElementById('joinBtn');
+  const roomInput = document.getElementById('roomInput');
+  const nameInput = document.getElementById('nameInput');
+  const iconPicker = document.getElementById('iconPicker');
+  const localIcon = document.getElementById('localIcon');
+  const localName = document.getElementById('localName');
+  const playersList = document.getElementById('playersList');
+  const toggleOnline = document.getElementById('toggleOnline');
+
+  const icons = ['😺','🐾','😻','🐱','😸','🐈','🐱‍👤','🧶'];
+  let selectedIcon = icons[0];
+  let playerName = '';
+  let cells = Array(9).fill(null);
+  let turn = 'X';
+  let onlineMode = false;
+  let roomId = null;
+  let myPlayer = null;
+  let players = {};
+
+  // populate icon picker
+  icons.forEach(ic => {
+    const b = document.createElement('button'); b.className='iconBtn'; b.textContent=ic;
+    b.addEventListener('click', ()=>{ selectedIcon = ic; localIcon.textContent=ic; });
+    iconPicker.appendChild(b);
+  });
+
+  nameInput.addEventListener('input', ()=>{ localName.textContent = nameInput.value || 'You'; playerName = nameInput.value || 'You'; });
+
+  function buildBoard(){
+    boardEl.innerHTML='';
+    for(let i=0;i<9;i++){
+      const c = document.createElement('div');
+      c.className='cell';
+      c.dataset.i = i;
+      c.addEventListener('click', ()=>onCellClick(i));
+      boardEl.appendChild(c);
+    }
+    render();
+  }
+
+  function render(){
+    for (const el of boardEl.children){
+      const i = Number(el.dataset.i);
+      el.textContent = cells[i] === 'X' ? 'Meow' : cells[i] === 'O' ? 'Liza' : '';
+      el.classList.toggle('win', false);
+    }
+  }
+
+  function highlight(line){
+    for (const idx of line) {
+      const el = boardEl.querySelector('[data-i="'+idx+'"]');
+      if (el) el.classList.add('win');
+    }
+  }
+
+  function onCellClick(i){
+    if (onlineMode && roomId){
+      if (!myPlayer) return alert('Wait for opponent to join');
+      if (turn !== myPlayer) return alert('Not your turn');
+      if (cells[i]) return;
+      socket.emit('makeMove', { roomId, index: i, player: myPlayer }, (resp) => {
+        if (!resp.ok) alert(resp.error || 'Move rejected');
+      });
+      return;
+    }
+    // local
+    if (cells[i]) return;
+    cells[i] = turn;
+    render();
+    const w = checkWinner(cells);
+    if (w){ localShowResult(w); return; }
+    if (cells.every(Boolean)){ localShowResult('tie'); return; }
+    turn = turn === 'X' ? 'O' : 'X';
+    statusEl.textContent = turn === 'X' ? "Meow's turn 🐾" : "Liza's turn 😺";
+  }
+
+  function checkWinner(b){
+    const L=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+    for (const ln of L){
+      const [a,b2,c]=ln;
+      if (b[a] && b[a] === b[b2] && b[a] === b[c]) return b[a];
+    }
+    if (b.every(Boolean)) return 'tie';
+    return null;
+  }
+
+  function localShowResult(w){
+    if (w === 'tie') showPopup('It\'s a cozy tie!','Both kitties are champs 🐾');
+    else if (w === 'X') showPopup('Meow wins!','What a purr-fect move!');
+    else showPopup('Liza wins!','Clap for Liza! 😺');
+  }
+
+  // popup
+  function showPopup(title, msg){
+    const container = document.getElementById('resultPopup');
+    container.innerHTML = '';
+    container.style.display = 'block';
+    const ov = document.createElement('div'); ov.className='popup';
+    const card = document.createElement('div'); card.className='card';
+    const h = document.createElement('h2'); h.textContent = title;
+    const p = document.createElement('p'); p.textContent = msg;
+    const b = document.createElement('button'); b.textContent='Play Again'; b.addEventListener('click', ()=>{ container.style.display='none'; resetLocal(); });
+    card.appendChild(h); card.appendChild(p); card.appendChild(b); ov.appendChild(card); container.appendChild(ov);
+  }
+
+  function resetLocal(){
+    cells = Array(9).fill(null); turn='X'; render(); statusEl.textContent = "Meow's turn 🐾";
+  }
+
+  // socket events
+  socket.on('connect', ()=>{ console.log('connected', socket.id); });
+
+  socket.on('roomJoined', ({ roomId: rid, state, players: pls })=>{
+    roomId = rid; cells = state.cells; turn = state.turn; onlineMode = true; players = pls;
+    // determine my player
+    const ids = Object.keys(players);
+    // assign X to first socket in room's players object insertion order is not guaranteed;
+    // server uses sockets array order; to be safe, request room info
+    socket.emit('getRoomInfo', { roomId }, (resp) => {
+      if (resp.ok){
+        const rPlayers = resp.players;
+        const idsArr = Object.keys(rPlayers);
+        if (idsArr.length >= 1){
+          // first socket in room.sockets on server is X; server created that ordering
+          // find which socket id belongs to us
+          myPlayer = (idsArr[0] === socket.id) ? 'X' : (idsArr[1] === socket.id ? 'O' : null);
+        }
+        updatePlayersList(rPlayers);
+        render();
+        statusEl.textContent = 'Room ' + roomId + ' — You are ' + (myPlayer||'Guest');
+      } else {
+        console.warn('no room info', resp);
+      }
+    });
+  });
+
+  socket.on('stateUpdate', ({ state })=>{
+    cells = state.cells; turn = state.turn;
+    render();
+    if (state.status === 'finished'){
+      if (state.winner === 'tie') showPopup("It's a cozy tie!","Both kitties are champs 🐾");
+      else if (state.winner === 'X') showPopup('Meow wins!','What a purr-fect move!');
+      else showPopup('Liza wins!','Clap for Liza! 😺');
+      if (state.winner && state.line) highlight(state.line);
+    }
+  });
+
+  socket.on('playerLeft', ({ players: pls })=>{
+    players = pls;
+    updatePlayersList(players);
+    statusEl.textContent = 'Opponent left — waiting';
+  });
+
+  function updatePlayersList(pls){
+    playersList.innerHTML = '';
+    for (const [id, info] of Object.entries(pls)){
+      const div = document.createElement('div'); div.style.marginTop='8px';
+      div.innerHTML = '<div class="playerCard"><div class="playerIcon">'+(info.icon||'😺')+'</div><div><div style="font-weight:800">'+(info.name||'Player')+'</div><div class="small">'+(id===socket.id?'You':'Opponent')+'</div></div></div>';
+      playersList.appendChild(div);
+    }
+  }
+
+  // buttons
+  createBtn.addEventListener('click', ()=> {
+    const name = nameInput.value || 'Player';
+    socket.emit('createRoom', { name, icon: selectedIcon }, (resp) => {
+      if (!resp.ok) return alert('Error creating room');
+      roomId = resp.roomId; cells = resp.state.cells; turn = resp.state.turn; onlineMode = true; myPlayer='X';
+      statusEl.textContent = 'Room ' + roomId + ' — You are X — waiting for opponent';
+      updatePlayersList({ [socket.id]: { name: name, icon: selectedIcon } });
+      const url = window.location.href.split('#')[0] + '#' + roomId;
+      prompt('Share this link with a friend to join', url);
+    });
+  });
+
+  joinBtn.addEventListener('click', ()=> {
+    let rid = roomInput.value.trim();
+    if (rid.includes('#')) rid = rid.split('#').pop();
+    if (!rid) return alert('Enter room code');
+    const name = nameInput.value || 'Player';
+    socket.emit('joinRoom', { roomId: rid, name, icon: selectedIcon }, (resp) => {
+      if (!resp.ok) return alert(resp.error || 'Could not join room');
+      roomId = resp.roomId; onlineMode = true;
+      statusEl.textContent = 'Joined room ' + roomId;
+    });
+  });
+
+  toggleOnline.addEventListener('click', ()=> {
+    onlineMode = !onlineMode;
+    statusEl.textContent = onlineMode ? 'Online mode — create or join a room' : 'Offline Mode — local play';
+    if (!onlineMode){ roomId=null; myPlayer=null; players={}; updatePlayersList({}); }
+  });
+
+  // init
+  buildBoard();
+
+})();
+</script>
+</body>
+</html>
